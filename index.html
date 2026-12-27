@@ -53,10 +53,15 @@ const $ = id => document.getElementById(id);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const S = {user:null, me:null, role:null, divisions:[], clubs:[], holders:{}, seasons:[], tournaments:[], division:'CSL', club:null, page:'home'};
 
+const DOMAIN='@gggtyun.github.io';   // phone login; no email is ever sent
+function phone(v){ let n=String(v).replace(/[\s()-]/g,''); if(/^0\d{9}$/.test(n)) n='+61'+n.slice(1); if(!/^\+[1-9]\d{7,14}$/.test(n)) throw new Error('Enter a mobile number like 0400 000 000, or start with + and your country code.'); return n; }
+const loginId = v => phone(v).slice(1)+DOMAIN;
+const myNumber = () => S.user?.email?.endsWith(DOMAIN) ? '+'+S.user.email.split('@')[0] : '';
+const groupMessage = (name,club,number) => `I registered for ${club.name} (${club.division_id}) on VORTEX. Name: ${name}. Number ends ${String(number).slice(-3)}.`;
 async function run(request){ const {data,error} = await request; if(error) throw error; return data; }
 function say(text){ const t=$('toast'); t.textContent=text; t.classList.add('show'); clearTimeout(say.t); say.t=setTimeout(()=>t.classList.remove('show'),6000); }
 function fail(e){ const m=e.message||String(e);
-  say(/one_player_per_club/.test(m)?'That club already has a player.':/one_club_per_player/.test(m)?'You already hold or have requested a club. Withdraw it first.':
+  say(/Invalid login credentials/.test(m)?'Wrong number or password.':/already registered/.test(m)?'That number already has an account. Tap SIGN IN.':/Email not confirmed|signups not allowed/i.test(m)?'Sign-up is not switched on yet. Please tell the admin.':/one_player_per_club/.test(m)?'That club already has a player.':/one_club_per_player/.test(m)?'You already hold or have requested a club. Withdraw it first.':
       /one_pending_name/.test(m)?'A name change is already waiting for approval.':/phone_check/.test(m)?'Enter a valid phone number (digits and spaces).':
       /display_name_check|new_name_check/.test(m)?'Names need 2 to 40 characters.':m); }
 
@@ -81,12 +86,13 @@ async function load(){
     }
   }
   $('adminNav').hidden = !S.role;
-  $('avatar').textContent = S.user ? (S.me?.display_name||S.user.email||'?').slice(0,2).toUpperCase() : 'IN';
+  $('avatar').textContent = S.user ? (S.me?.display_name||'ME').slice(0,2).toUpperCase() : 'IN';
   await render();
 }
 
 const clubById = id => S.clubs.find(c=>c.id===id);
-const signInButton = '<button class="btn" data-act="signin">SIGN IN WITH GOOGLE</button>';
+const signInButton = '<button class="btn" data-act="go" data-id="profile">SIGN IN OR CREATE ACCOUNT</button>';
+const field = (label,attrs) => `<label class="muted">${label}</label><input class="admin-select" ${attrs}>`;
 const divisionCards = () => '<div class="leaguegrid">'+S.divisions.map(d=>{
   const taken=S.clubs.filter(c=>c.division_id===d.id&&S.holders[c.id]).length;
   return `<button class="league" data-act="division" data-id="${esc(d.id)}"><b>${esc(d.id)}</b><span>${esc(d.name)}</span><em>${taken}/16 PLAYERS</em></button>`}).join('')+'</div>';
@@ -106,23 +112,23 @@ const views = {
   club: () => { const c=clubById(S.club), h=S.holders[c.id], reg=S.me?.reg, open=reg&&['pending','approved'].includes(reg.status);
     let body;
     if(h) body=`<div class="card"><div class="eyebrow">REGISTERED PLAYER</div><h3>${esc(h.name)}</h3>${h.id===S.me?.id?'<p class="muted">This is your club.</p>':''}</div>`;
-    else if(!S.user) body=`<div class="card"><p class="muted">Sign in with Google to register for this club.</p>${signInButton}</div>`;
+    else if(!S.user) body=`<div class="card"><p class="muted">Sign in with your phone number to register for this club.</p>${signInButton}</div>`;
     else if(open) body=`<div class="card"><p class="muted">You already ${reg.status==='approved'?'hold':'have requested'} ${esc(clubById(reg.club_id).name)} (${esc(clubById(reg.club_id).division_id)}). Each person can hold one club.</p></div>`;
     else { const fixed=S.me && S.me.display_name!=='Former player';
-      body=`<form class="card" data-form="register"><div class="eyebrow">REGISTER FOR THIS CLUB</div><label class="muted">Player name</label><input class="admin-select" name="name" required minlength="2" maxlength="40" value="${fixed?esc(S.me.display_name):''}" ${fixed?'readonly':''}><label class="muted">Phone number (private)</label><input class="admin-select" name="phone" type="tel" required value="${esc(S.me?.phone)}"><button class="btn">SUBMIT FOR APPROVAL</button><div class="notice">Your name is public. Your phone number is seen only by you, your division admin and central admin.</div></form>`; }
+      body=`<form class="card" data-form="register"><div class="eyebrow">REGISTER FOR THIS CLUB</div><label class="muted">Player name</label><input class="admin-select" name="name" required minlength="2" maxlength="40" value="${fixed?esc(S.me.display_name):''}" ${fixed?'readonly':''}><p class="muted">Your number: ${esc(myNumber())} (private)</p><button class="btn">SUBMIT FOR APPROVAL</button><div class="notice">Your name is public. Your phone number is seen only by you, your division admin and central admin.</div></form>`; }
     return `<button class="back" data-act="division" data-id="${esc(c.division_id)}">← ${esc(c.division_id)} DIVISION</button><div class="detailhead"><div class="crest">${esc(c.division_id)}</div><div><h2>${esc(c.name)}</h2><div class="muted">Club profile</div></div></div>${body}<div class="card"><div class="eyebrow">SQUAD PHOTO</div><div class="empty">Squad photos are coming in a later step.</div></div>`; },
 
   fixtures: async () => { const rows=await run(sb.from('fixtures').select('id,round,leg,status,home_club,away_club,tournament_id,results(home_goals,away_goals)').order('tournament_id').order('round').order('leg').limit(1000));
     return '<div class="section"><h2>Fixtures & Results</h2></div>'+(rows.length?rows.map(f=>{const r=Array.isArray(f.results)?f.results[0]:f.results;
       return `<div class="match"><div class="team">${esc(clubById(f.home_club).name)}<small>${esc(S.tournaments.find(t=>t.id===f.tournament_id).name)} · Round ${f.round}</small></div><div class="score">${r?r.home_goals+'–'+r.away_goals:'VS'}</div><div class="team right">${esc(clubById(f.away_club).name)}</div></div>`}).join(''):'<div class="card"><div class="empty">No fixtures have been published yet.</div></div>'); },
 
-  profile: () => { if(!S.user) return `<div class="section"><h2>My Profile</h2></div><div class="card"><p class="muted">Sign in to register for a club and manage your details.</p>${signInButton}</div>`;
+  profile: () => { if(!S.user) return `<div class="section"><h2>Sign in</h2></div><form class="card" data-form="login">${field('Mobile number','name="phone" type="tel" autocomplete="username" placeholder="0400 000 000" required')}${field('Password (at least 8 characters)','name="password" type="password" autocomplete="current-password" minlength="8" required')}<div class="admin-actions"><button class="btn" value="in">SIGN IN</button><button class="btn plain" value="up">CREATE ACCOUNT</button></div><div class="notice">Use your own number. After choosing a club, post a short message in your VORTEX Messenger group. Choose a password you do not use elsewhere.</div></form>`;
     const m=S.me, reg=m?.reg, c=reg&&clubById(reg.club_id), open=reg&&['pending','approved'].includes(reg.status);
-    return `<div class="section"><h2>My Profile</h2><span class="pill">${S.role?esc(S.role.role.toUpperCase())+' ADMIN':'PLAYER'}</span></div><div class="card"><div class="muted">Signed in as ${esc(S.user.email)}</div>${c?`<h3>${esc(c.name)} · ${esc(c.division_id)}</h3><span class="pill">${esc(reg.status.toUpperCase())}</span>`:'<p class="muted">You have no club yet. Open Divisions and choose one.</p>'}</div>`+
+    return `<div class="section"><h2>My Profile</h2><span class="pill">${S.role?esc(S.role.role.toUpperCase())+' ADMIN':'PLAYER'}</span></div><div class="card"><div class="muted">Signed in as ${esc(myNumber())}</div>${c?`<h3>${esc(c.name)} · ${esc(c.division_id)}</h3><span class="pill">${esc(reg.status.toUpperCase())}</span>`:'<p class="muted">You have no club yet. Open Divisions and choose one.</p>'}</div>`+
+    (reg?.status==='pending'?`<div class="card"><div class="eyebrow">ONE MORE STEP</div><p class="muted">Post this in your VORTEX Messenger group so an admin can approve you:</p><div class="notice">${esc(groupMessage(m.display_name,c,myNumber()))}</div><p><button class="btn" data-act="copy" data-text="${esc(groupMessage(m.display_name,c,myNumber()))}">COPY MESSAGE FOR MESSENGER</button></p></div>`:'')+
     (m?`<form class="card" data-form="name"><label class="muted">Player name</label><input class="admin-select" name="name" required minlength="2" maxlength="40" value="${esc(m.display_name)}"><button class="btn">REQUEST NAME CHANGE</button>${m.pendingName?`<div class="notice">Waiting for approval: ${esc(m.pendingName)}</div>`:''}</form>
-    <form class="card" data-form="phone"><label class="muted">Phone number (private)</label><input class="admin-select" name="phone" type="tel" required value="${esc(m.phone)}"><button class="btn">SAVE PHONE</button></form>
-    <div class="card"><div class="admin-actions">${open?'<button class="btn plain" data-act="withdraw">WITHDRAW FROM CLUB</button>':''}<button class="btn plain" data-act="delete">DELETE MY NAME AND PHONE</button></div></div>`:'')+
-    '<button class="btn plain" data-act="signout">SIGN OUT</button>'; },
+        <div class="card"><div class="admin-actions">${open?'<button class="btn plain" data-act="withdraw">WITHDRAW FROM CLUB</button>':''}<button class="btn plain" data-act="delete">DELETE MY NAME AND PHONE</button></div></div>`:'')+
+    `<form class="card" data-form="password">${field('New password','name="password" type="password" autocomplete="new-password" minlength="8" required')}<button class="btn">CHANGE PASSWORD</button><div class="notice">To change your number, or if you forget your password, ask central admin.</div></form><button class="btn plain" data-act="signout">SIGN OUT</button>`; },
 
   admin: async () => { if(!S.role) return '<div class="card"><div class="empty">Admins only.</div></div>';
     const mine=div=>S.role.role==='central'||S.role.division_id===div;
@@ -135,10 +141,10 @@ const views = {
     const buttons=(kind,id)=>`<div class="admin-actions"><button class="btn" data-act="decide" data-kind="${kind}" data-id="${id}" data-ok="1">APPROVE</button><button class="btn plain" data-act="decide" data-kind="${kind}" data-id="${id}">REJECT</button></div>`;
     const list=(items,empty)=>items.join('')||`<div class="card"><div class="empty">${empty}</div></div>`;
     return `<div class="section"><h2>Admin</h2><span class="pill">${S.role.role==='central'?'CENTRAL':esc(S.role.division_id)}</span></div>
-    <div class="section"><h3>Pending registrations</h3></div>`+list(regs.filter(r=>mine(clubById(r.club_id).division_id)).map(r=>`<div class="card"><b>${esc(clubById(r.club_id).name)} · ${esc(clubById(r.club_id).division_id)}</b><p class="muted">${esc(r.players.display_name)} · ${esc(phone[r.player_id])}</p>${buttons('registration',r.id)}</div>`),'Nothing waiting.')+
+    <div class="section"><h3>Pending registrations</h3></div>`+list(regs.filter(r=>mine(clubById(r.club_id).division_id)).map(r=>`<div class="card"><b>${esc(clubById(r.club_id).name)} · ${esc(clubById(r.club_id).division_id)}</b><p class="muted">${esc(r.players.display_name)} · ${esc(phone[r.player_id])}</p><div class="notice">Look for this in Messenger: ${esc(groupMessage(r.players.display_name,clubById(r.club_id),phone[r.player_id]||''))}</div>${buttons('registration',r.id)}</div>`),'Nothing waiting.')+
     `<div class="section"><h3>Name changes</h3></div>`+list(changes.map(n=>`<div class="card"><b>${esc(n.players.display_name)} → ${esc(n.new_name)}</b>${buttons('name',n.id)}</div>`),'Nothing waiting.')+
     `<div class="section"><h3>Active players</h3></div>`+list(active.filter(r=>mine(clubById(r.club_id).division_id)).map(r=>`<div class="card"><b>${esc(r.players.display_name)}</b><p class="muted">${esc(clubById(r.club_id).name)} · ${esc(clubById(r.club_id).division_id)} · ${esc(phone[r.player_id])}</p><button class="btn plain" data-act="remove" data-id="${esc(r.player_id)}">REMOVE FROM CLUB</button></div>`),'No approved players yet.')+
-    (S.role.role==='central'?`<form class="card" data-form="admin"><div class="eyebrow">APPOINT OR REMOVE ADMIN</div><label class="muted">Their Google email (they must have signed in once)</label><input class="admin-select" name="email" type="email" required><select class="admin-select" name="role"><option value="CSL">CSL division admin</option><option value="ESL">ESL division admin</option><option value="PCL">PCL division admin</option><option value="central">Central admin</option><option value="">Remove admin access</option></select><button class="btn">SAVE ADMIN</button></form>`:''); }
+    (S.role.role==='central'?`<form class="card" data-form="admin"><div class="eyebrow">APPOINT OR REMOVE ADMIN</div>${field('Their mobile number (they need an account first)','name="phone" type="tel" required')}<select class="admin-select" name="role"><option value="CSL">CSL division admin</option><option value="ESL">ESL division admin</option><option value="PCL">PCL division admin</option><option value="central">Central admin</option><option value="">Remove admin access</option></select><button class="btn">SAVE ADMIN</button></form><form class="card" data-form="reset"><div class="eyebrow">RESET A LOGIN</div>${field('Account mobile number','name="phone" type="tel" required')}${field('Temporary password','name="password" minlength="8" autocomplete="off" required')}${field('New number (only if it changed)','name="newphone" type="tel"')}<button class="btn">RESET LOGIN</button></form>`:''); }
 };
 
 let drawing=0;
@@ -157,14 +163,15 @@ document.addEventListener('click', async e => {
   try{
     if(act==='go') await go(id);
     else if(act==='division'){ S.division=id; await go('division'); }
+    else if(act==='copy'){ try{ await navigator.clipboard.writeText(b.dataset.text); say('Copied. Paste it in your Messenger group.'); }catch(_){ say('Press and hold the message to copy it.'); } }
     else if(act==='club'){ S.club=Number(id); await go('club'); }
-    else if(act==='signin'){ const {error}=await sb.auth.signInWithOAuth({provider:'google',options:{redirectTo:location.origin+location.pathname}}); if(error) throw error; }
     else {
       b.disabled=true;
       if(act==='signout') await run(sb.auth.signOut().then(r=>({data:1,error:r.error})));
       if(act==='withdraw'){ if(!confirm('Withdraw from your club? Another player can then take it.')) return b.disabled=false; await run(sb.rpc('withdraw_registration')); }
       if(act==='delete'){ if(!confirm('Delete your name and phone number and give up your club?')) return b.disabled=false; await run(sb.rpc('delete_my_profile')); }
       if(act==='remove'){ if(!confirm('Remove this player from the club?')) return b.disabled=false; await run(sb.rpc('remove_player',{p_player:id})); }
+      if(act==='decide' && b.dataset.kind==='registration' && b.dataset.ok && !confirm('Did a member you recognise post this in the Messenger group?')) return b.disabled=false;
       if(act==='decide') await run(sb.rpc(b.dataset.kind==='name'?'decide_name_change':'decide_registration',{p_id:Number(id),p_approve:!!b.dataset.ok}));
       say('Done.'); await load();
     }
@@ -172,14 +179,22 @@ document.addEventListener('click', async e => {
 });
 document.addEventListener('submit', async e => {
   e.preventDefault();
-  const f=e.target, v=Object.fromEntries(new FormData(f)), button=f.querySelector('button');
+  const f=e.target, v=Object.fromEntries(new FormData(f)), button=e.submitter||f.querySelector('button');
   button.disabled=true;
   try{
-    if(f.dataset.form==='register') await run(sb.rpc('register_for_club',{p_club:S.club,p_name:v.name,p_phone:v.phone}));
-    if(f.dataset.form==='phone') await run(sb.rpc('update_my_phone',{p_phone:v.phone}));
+    if(f.dataset.form==='login'){
+      const creds={email:loginId(v.phone),password:v.password};
+      const {data,error}= button.value==='up' ? await sb.auth.signUp(creds) : await sb.auth.signInWithPassword(creds);
+      if(error) throw error;
+      if(!data.session) throw new Error('Email not confirmed');
+      say('Signed in.'); return await load();
+    }
+    if(f.dataset.form==='password'){ const {error}=await sb.auth.updateUser({password:v.password}); if(error) throw error; }
+    if(f.dataset.form==='reset') await run(sb.rpc('admin_reset_login',{p_phone:phone(v.phone),p_password:v.password,p_new_phone:v.newphone?phone(v.newphone):null}));
+    if(f.dataset.form==='register') await run(sb.rpc('register_for_club',{p_club:S.club,p_name:v.name,p_phone:null}));
     if(f.dataset.form==='name') await run(sb.rpc('request_name_change',{p_name:v.name}));
-    if(f.dataset.form==='admin') await run(sb.rpc('set_admin',{p_email:v.email,p_role:v.role===''?null:v.role==='central'?'central':'division',p_division:['CSL','ESL','PCL'].includes(v.role)?v.role:null}));
-    say(f.dataset.form==='register'?'Submitted. Waiting for admin approval.':'Saved.'); await load();
+    if(f.dataset.form==='admin') await run(sb.rpc('set_admin',{p_email:loginId(v.phone),p_role:v.role===''?null:v.role==='central'?'central':'division',p_division:['CSL','ESL','PCL'].includes(v.role)?v.role:null}));
+    say(f.dataset.form==='register'?'Submitted. Now post your message in the Messenger group.':'Saved.'); if(f.dataset.form==='register') S.page='profile'; await load();
   }catch(err){ button.disabled=false; fail(err); }
 });
 
